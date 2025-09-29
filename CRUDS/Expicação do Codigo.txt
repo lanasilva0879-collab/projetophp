@@ -1,0 +1,257 @@
+<?php
+// Conecta ao banco de dados MySQL
+$mysqli = new mysqli("localhost", "root", "", "eventos");
+if ($mysqli->connect_error) {
+    die("Erro na conexão: " . $mysqli->connect_error);
+}
+
+// =============================================================================
+// PROCESSAMENTO DE FORMULÁRIOS (MÉTODO POST)
+// =============================================================================
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    // CADASTRO DE PARTICIPANTE
+    if ($_POST['tipo'] === 'participante') {
+        $nome = $_POST['nome'];
+        $email = $_POST['email'];
+        // Insere novo participante no banco
+        $mysqli->query("INSERT INTO participantes (nome, email) VALUES ('$nome', '$email')");
+    }
+    
+    // CADASTRO DE EVENTO
+    if ($_POST['tipo'] === 'evento') {
+        $nome = $_POST['nome'];
+        $data = $_POST['data'];
+        $local = $_POST['local'];
+        // Insere novo evento no banco
+        $mysqli->query("INSERT INTO eventos (nome, data, local) VALUES ('$nome', '$data', '$local')");
+    }
+    
+    // REALIZAR INSCRIÇÃO
+    if ($_POST['tipo'] === 'inscricao') {
+        $p = $_POST['participante'];
+        $e = $_POST['evento'];
+        // Cria relação entre participante e evento
+        $mysqli->query("INSERT INTO inscricoes (id_participante, id_evento) VALUES ($p, $e)");
+    }
+}
+
+// =============================================================================
+// EXCLUSÃO DE REGISTROS (MÉTODO GET)
+// =============================================================================
+if (isset($_GET['excluir']) && isset($_GET['tabela'])) {
+    $id = intval($_GET['excluir']); // Converte para inteiro por segurança
+    $tabela = $_GET['tabela'];
+
+    // Remove primeiro as inscrições relacionadas (integridade referencial)
+    if ($tabela === 'participantes') {
+        $mysqli->query("DELETE FROM inscricoes WHERE id_participante = $id");
+    }
+    if ($tabela === 'eventos') {
+        $mysqli->query("DELETE FROM inscricoes WHERE id_evento = $id");
+    }
+
+    // Apaga o registro principal após remover as dependências
+    $mysqli->query("DELETE FROM $tabela WHERE id = $id");
+}
+
+// =============================================================================
+// CONSULTAS AO BANCO DE DADOS
+// =============================================================================
+$participantes = $mysqli->query("SELECT * FROM participantes");
+$eventos = $mysqli->query("SELECT * FROM eventos");
+
+// Consulta com JOIN para obter dados completos das inscrições
+// Inclui o ID da inscrição para identificar cada registro unicamente
+$relatorio = $mysqli->query("
+    SELECT 
+        p.nome AS participante, 
+        p.email, 
+        e.nome AS evento, 
+        e.data, 
+        e.local, 
+        i.id AS inscricao_id
+    FROM inscricoes i
+    JOIN participantes p ON i.id_participante = p.id
+    JOIN eventos e ON i.id_evento = e.id
+");
+
+// =============================================================================
+// FUNÇÃO DE GERAÇÃO DE QR CODE - PARTE PRINCIPAL
+// =============================================================================
+/**
+ * Gera URL para imagem do QR Code usando API externa
+ * 
+ * @param string $dados Texto que será codificado no QR Code
+ * @return string URL da imagem do QR Code gerada
+ * 
+ * COMO FUNCIONA:
+ * 1. Usa a API gratuita do QR Server: https://api.qrserver.com/
+ * 2. Parâmetros da API:
+ *    - size: Tamanho da imagem (100x100 pixels)
+ *    - data: Texto/dados a serem codificados
+ *    - format: Formato da imagem (PNG)
+ * 3. Retorna URL pronta para usar em tag <img>
+ */
+function gerarQRCode($dados) {
+    // URL base da API de QR Code
+    $url = "https://api.qrserver.com/v1/create-qr-code/";
+    
+    // Parâmetros da requisição HTTP GET
+    $params = http_build_query([
+        'size' => '100x100',      // Tamanho da imagem em pixels
+        'data' => $dados,         // Dados que serão codificados
+        'format' => 'png'         // Formato da imagem
+    ]);
+    
+    // Retorna URL completa: https://api.qrserver.com/v1/create-qr-code/?size=100x100&data=...
+    return $url . '?' . $params;
+}
+?>
+
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Sistema de Gestão de Eventos</title>
+    <style>
+        /* Estilos CSS para layout e aparência */
+        body { font-family: Arial; background: #eef; margin: 30px; }
+        .qrcode-container { 
+            display: flex; 
+            align-items: center; 
+            gap: 15px; 
+            margin: 10px 0; 
+        }
+        .qrcode { 
+            border: 2px solid #007BFF; 
+            padding: 5px; 
+            background: white; 
+        }
+    </style>
+    <script>
+        // =============================================================================
+        // FUNÇÕES JAVASCRIPT PARA IMPRESSÃO
+        // =============================================================================
+        
+        /**
+         * Imprime certificado individual em nova janela
+         * @param {number} inscricaoId ID único da inscrição
+         */
+        function imprimirCertificado(inscricaoId) {
+            // Encontra o elemento HTML do certificado específico
+            const elemento = document.getElementById('certificado-' + inscricaoId);
+            
+            // Abre nova janela para impressão
+            const janelaImpressao = window.open('', '_blank');
+            
+            // Escreve o conteúdo HTML completo na nova janela
+            janelaImpressao.document.write(`
+                <html>
+                    <head>
+                        <title>Certificado de Inscrição</title>
+                        <style>
+                            body { 
+                                font-family: Arial; 
+                                text-align: center; 
+                                padding: 20px; 
+                            }
+                            .certificado { 
+                                border: 3px solid #007BFF; 
+                                padding: 30px; 
+                                margin: 20px; 
+                            }
+                            .qrcode { 
+                                margin: 20px auto; 
+                            }
+                            h1 { 
+                                color: #007BFF; 
+                            }
+                        </style>
+                    </head>
+                    <body>
+                        <!-- Insere o conteúdo do certificado -->
+                        ${elemento.innerHTML}
+                        <!-- Aciona impressão automaticamente -->
+                        <script>window.print();<\/script>
+                    </body>
+                </html>
+            `);
+            janelaImpressao.document.close();
+        }
+        
+        // Imprime toda a página de relatório
+        function imprimirRelatorio() {
+            window.print();
+        }
+    </script>
+</head>
+<body>
+
+<!-- ============================================================================= -->
+<!-- SEÇÃO DE RELATÓRIO COM QR CODES -->
+<!-- ============================================================================= -->
+<section id="relatorio">
+    <div style="margin-bottom: 20px;">
+        <button class="print-btn" onclick="imprimirRelatorio()">
+            📄 Imprimir Relatório Completo
+        </button>
+    </div>
+    
+    <h3>Relatório de Inscrições</h3>
+    <ul>
+        <?php 
+        // Loop através de todas as inscrições
+        foreach ($relatorio as $linha): 
+            
+            // =========================================================================
+            // PREPARAÇÃO DOS DADOS PARA O QR CODE
+            // =========================================================================
+            // Cria string formatada com todas as informações importantes
+            $dadosQR = "Participante: {$linha['participante']}\n" .
+                      "Evento: {$linha['evento']}\n" .
+                      "Data: {$linha['data']}\n" .
+                      "Local: {$linha['local']}\n" .
+                      "Email: {$linha['email']}";
+            
+            // Gera a URL do QR Code chamando a função
+            $qrCodeURL = gerarQRCode($dadosQR);
+            // Resultado exemplo: 
+            // https://api.qrserver.com/v1/create-qr-code/?size=100x100&data=Participante%3A+João+Silva...
+        ?>
+            <!-- Cada inscrição vira um item de lista com ID único -->
+            <li id="certificado-<?= $linha['inscricao_id'] ?>">
+                <div class="qrcode-container">
+                    <!-- ============================================================= -->
+                    <!-- IMAGEM DO QR CODE -->
+                    <!-- ============================================================= -->
+                    <div class="qrcode">
+                        <!-- 
+                            EXIBIÇÃO DO QR CODE:
+                            - src: URL gerada pela API
+                            - alt: Texto alternativo para acessibilidade
+                            - title: Tooltip ao passar o mouse
+                        -->
+                        <img src="<?= $qrCodeURL ?>" 
+                             alt="QR Code da Inscrição de <?= $linha['participante'] ?>" 
+                             title="Escaneie este QR Code para verificar a inscrição">
+                    </div>
+                    
+                    <!-- Informações textuais da inscrição -->
+                    <div class="inscricao-info">
+                        <strong><?= $linha['participante'] ?></strong> está inscrito em 
+                        <strong><?= $linha['evento'] ?></strong><br>
+                        <small>Data: <?= $linha['data'] ?> | Local: <?= $linha['local'] ?></small><br>
+                        <small>Email: <?= $linha['email'] ?></small>
+                    </div>
+                    
+                    <!-- Botão para impressão individual -->
+                    <button class="print-btn" onclick="imprimirCertificado(<?= $linha['inscricao_id'] ?>)">
+                        🖨️ Imprimir
+                    </button>
+                </div>
+            </li>
+        <?php endforeach; ?>
+    </ul>
+</section>
+
+</body>
+</html>
